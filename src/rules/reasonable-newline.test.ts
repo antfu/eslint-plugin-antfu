@@ -51,6 +51,15 @@ const valids: ValidTestCase[] = [
       { objectLineLength: 100 },
     ],
   },
+  $`
+    const a = {
+      fn() {
+        // comment inside child value
+        return 1
+      },
+      other: foo(),
+    }
+  `,
 ]
 
 const invalids: InvalidTestCase[] = [
@@ -210,6 +219,31 @@ const invalids: InvalidTestCase[] = [
     output: 'const a = {\na: 1,\nb: 2\n}',
     errors: [
       { messageId: 'shouldBreakKeys' },
+    ],
+  },
+  {
+    description: 'parenthesized items',
+    code: 'const a = [(foo()), (bar())]',
+    output: 'const a = [\n(foo()),\n(bar())\n]',
+    errors: [
+      { messageId: 'shouldBreakChild' },
+    ],
+  },
+  {
+    description: 'parenthesized ternary test',
+    code: 'const a = (b === 1) ? foo() : bar',
+    output: 'const a = (b === 1)\n? foo()\n: bar',
+    errors: [
+      { messageId: 'shouldBreakTernary' },
+      { messageId: 'shouldBreakTernary' },
+    ],
+  },
+  {
+    description: 'inline comment before item',
+    code: 'const a = [\n  /* c */ foo(),\n]',
+    output: 'const a = [\n  /* c */\nfoo(),\n]',
+    errors: [
+      { messageId: 'shouldBreakChild' },
     ],
   },
 ]
