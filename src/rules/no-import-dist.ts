@@ -4,6 +4,13 @@ export const RULE_NAME = 'no-import-dist'
 export type MessageIds = 'noImportDist'
 export type Options = []
 
+const RE_DIST = /\/dist(?:\/|$)/
+
+function isDist(path: string): boolean {
+  return (path.charCodeAt(0) === 46 /* . */ && path.includes('/dist') && RE_DIST.test(path))
+    || path === 'dist'
+}
+
 export default createEslintRule<Options, MessageIds>({
   name: RULE_NAME,
   meta: {
@@ -18,11 +25,6 @@ export default createEslintRule<Options, MessageIds>({
   },
   defaultOptions: [],
   create: (context) => {
-    function isDist(path: string): boolean {
-      return Boolean((path.startsWith('.') && path.match(/\/dist(\/|$)/)))
-        || path === 'dist'
-    }
-
     return {
       ImportDeclaration: (node) => {
         if (isDist(node.source.value)) {

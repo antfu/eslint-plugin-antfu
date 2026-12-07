@@ -5,6 +5,29 @@ export const RULE_NAME = 'curly'
 export type MessageIds = 'missingCurlyBrackets'
 export type Options = []
 
+function requireCurly(body: TSESTree.Statement | TSESTree.Expression): boolean {
+  if (!body)
+    return false
+  // already has curly brackets
+  if (body.type === 'BlockStatement')
+    return true
+  // nested statements
+  switch (body.type) {
+    case 'IfStatement':
+    case 'WhileStatement':
+    case 'DoWhileStatement':
+    case 'ForStatement':
+    case 'ForInStatement':
+    case 'ForOfStatement':
+      return true
+  }
+  const statement = body.type === 'ExpressionStatement'
+    ? body.expression
+    : body
+  // multiline
+  return statement.loc.start.line !== statement.loc.end.line
+}
+
 export default createEslintRule<Options, MessageIds>({
   name: RULE_NAME,
   meta: {
@@ -20,55 +43,32 @@ export default createEslintRule<Options, MessageIds>({
   },
   defaultOptions: [],
   create: (context) => {
-    function requireCurly(body: TSESTree.Statement | TSESTree.Expression): boolean {
-      if (!body)
-        return false
-      // already has curly brackets
-      if (body.type === 'BlockStatement')
-        return true
-      // nested statements
-      if ([
-        'IfStatement',
-        'WhileStatement',
-        'DoWhileStatement',
-        'ForStatement',
-        'ForInStatement',
-        'ForOfStatement',
-      ].includes(body.type)) {
-        return true
-      }
-      const statement = body.type === 'ExpressionStatement'
-        ? body.expression
-        : body
-      // multiline
-      if (statement.loc.start.line !== statement.loc.end.line)
-        return true
-      return false
-    }
+    const sourceCode = context.sourceCode
 
-    function wrapCurlyIfNeeded(body: TSESTree.Statement): void {
-      if (body.type === 'BlockStatement')
-        return
+    function wrapCurly(body: TSESTree.Statement): void {
       context.report({
         node: body,
         messageId: 'missingCurlyBrackets',
         * fix(fixer) {
           yield fixer.insertTextAfter(body, '\n}')
-          const token = context.sourceCode.getTokenBefore(body)
+          const token = sourceCode.getTokenBefore(body)
           yield fixer.insertTextAfterRange(token!.range, ' {')
         },
       })
     }
 
-    function check(bodies: TSESTree.Statement[], additionalChecks: TSESTree.Expression[] = []): void {
-      const requires = [
-        ...bodies,
-        ...additionalChecks,
-      ].map(body => requireCurly(body))
+    function checkWhile(node: TSESTree.WhileStatement | TSESTree.DoWhileStatement): void {
+      const body = node.body
+      if (body.type === 'BlockStatement')
+        return
+      if (requireCurly(body) || requireCurly(node.test))
+        wrapCurly(body)
+    }
 
-      // If any of the bodies requires curly brackets, wrap all of them to be consistent
-      if (requires.some(i => i))
-        bodies.map(body => wrapCurlyIfNeeded(body))
+    function checkFor(node: TSESTree.ForStatement | TSESTree.ForInStatement | TSESTree.ForOfStatement): void {
+      const body = node.body
+      if (body.type !== 'BlockStatement' && requireCurly(body))
+        wrapCurly(body)
     }
 
     return {
@@ -78,39 +78,74 @@ export default createEslintRule<Options, MessageIds>({
         if (parent.type === 'IfStatement' && parent.alternate === node)
           return
 
-        const statements: TSESTree.Statement[] = []
-        const tests: TSESTree.Expression[] = []
+        if (!node.alternate) {
+          const cons = node.consequent
+          if (cons.type !== 'BlockStatement' && (requireCurly(cons) || (node.test && requireCurly(node.test))))
+            wrapCurly(cons)
+          return
+        }
 
-        function addIf(node: TSESTree.IfStatement): void {
-          statements.push(node.consequent)
-          if (node.test)
-            tests.push(node.test)
-          if (node.alternate) {
-            if (node.alternate.type === 'IfStatement')
-              addIf(node.alternate)
-            else
-              statements.push(node.alternate)
+        let hasNonBlock = false
+        let needsCurly = false
+        let cur: TSESTree.IfStatement | null = node
+        while (cur) {
+          const cons = cur.consequent
+          if (cons.type === 'BlockStatement') {
+            needsCurly = true
+          }
+          else {
+            hasNonBlock = true
+            if (!needsCurly && requireCurly(cons))
+              needsCurly = true
+          }
+          if (!needsCurly && cur.test && requireCurly(cur.test))
+            needsCurly = true
+
+          const alt: TSESTree.Statement | null = cur.alternate
+          if (!alt) {
+            cur = null
+          }
+          else if (alt.type === 'IfStatement') {
+            cur = alt
+          }
+          else {
+            if (alt.type === 'BlockStatement') {
+              needsCurly = true
+            }
+            else {
+              hasNonBlock = true
+              if (!needsCurly && requireCurly(alt))
+                needsCurly = true
+            }
+            cur = null
           }
         }
 
-        addIf(node)
-        check(statements, tests)
+        if (!hasNonBlock || !needsCurly)
+          return
+
+        cur = node
+        while (cur) {
+          if (cur.consequent.type !== 'BlockStatement')
+            wrapCurly(cur.consequent)
+          const alt: TSESTree.Statement | null = cur.alternate
+          if (!alt)
+            break
+          if (alt.type === 'IfStatement') {
+            cur = alt
+          }
+          else {
+            if (alt.type !== 'BlockStatement')
+              wrapCurly(alt)
+            break
+          }
+        }
       },
-      WhileStatement(node) {
-        check([node.body], [node.test])
-      },
-      DoWhileStatement(node) {
-        check([node.body], [node.test])
-      },
-      ForStatement(node) {
-        check([node.body])
-      },
-      ForInStatement(node) {
-        check([node.body])
-      },
-      ForOfStatement(node) {
-        check([node.body])
-      },
+      WhileStatement: checkWhile,
+      DoWhileStatement: checkWhile,
+      ForStatement: checkFor,
+      ForInStatement: checkFor,
+      ForOfStatement: checkFor,
     }
   },
 })

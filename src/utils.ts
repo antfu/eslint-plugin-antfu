@@ -54,14 +54,18 @@ function createRule<
   defaultOptions,
   meta,
 }: Readonly<RuleWithMeta<TOptions, TMessageIds>>): RuleModule<TOptions> {
+  const emptyOptions = [] as unknown as TOptions
   return {
     create: ((
       context: Readonly<RuleContext<TMessageIds, TOptions>>,
     ): RuleListener => {
-      const optionsWithDefault = context.options.map((options, index) => {
+      const options = context.options
+      if (options.length === 0)
+        return create(context, emptyOptions)
+      const optionsWithDefault = options.map((opt, index) => {
         return {
           ...defaultOptions?.[index] || {},
-          ...options || {},
+          ...opt || {},
         }
       }) as unknown as TOptions
       return create(context, optionsWithDefault)
@@ -74,6 +78,30 @@ function createRule<
 export const createEslintRule = RuleCreator(
   ruleName => `${blobUrl}${ruleName}.md`,
 ) as any as <TOptions extends readonly unknown[], TMessageIds extends string>({ name, meta, ...rule }: Readonly<RuleWithMetaAndName<TOptions, TMessageIds>>) => RuleModule<TOptions>
+
+export function hasCommentInRange(
+  comments: readonly { range: readonly [number, number] }[] | undefined,
+  start: number,
+  end: number,
+): boolean {
+  if (!comments || comments.length === 0)
+    return false
+  let lo = 0
+  let hi = comments.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (comments[mid].range[0] <= start)
+      lo = mid + 1
+    else
+      hi = mid
+  }
+  return lo < comments.length && comments[lo].range[1] < end
+}
+
+export function hasNewlineBetween(text: string, start: number, end: number): boolean {
+  const idx = text.indexOf('\n', start)
+  return idx !== -1 && idx < end
+}
 
 const warned = new Set<string>()
 

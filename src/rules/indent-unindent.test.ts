@@ -15,6 +15,21 @@ run({
     $`
       const a = foo\`b\`
     `,
+    {
+      code: 'const a = $\`\n  line1\n  \n  line2\n\`',
+    },
+    {
+      code: $`
+        const a = dedent\`
+          b
+        \`
+      `,
+      options: [
+        {
+          tags: ['$', 'unindent', 'unIndent', 'dedent'],
+        },
+      ],
+    },
   ],
   invalid: [
     {
@@ -62,6 +77,11 @@ run({
           \\tbar
         \`
       `,
+    },
+    {
+      description: 'middle empty line without indent',
+      code: 'const a = $\`\n  line1\n\n  line2\n\`',
+      output: 'const a = $\`\n  line1\n  \n  line2\n\`',
     },
   ],
 })

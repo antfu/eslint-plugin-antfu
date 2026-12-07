@@ -32,59 +32,232 @@ export type Options = [{
   arrayLineLength?: number
 }]
 
-function unwrap(node: TSESTree.Node): TSESTree.Node {
-  while (
-    node.type === 'TSAsExpression'
-    || node.type === 'TSNonNullExpression'
-    || node.type === 'TSSatisfiesExpression'
-    || node.type === 'TSTypeAssertion'
-  ) {
-    node = node.expression
-  }
-  return node
-}
-
 /**
  * Identifiers, literals and plain member chains (`a.b?.c[0]`)
  */
 function isSimple(node: TSESTree.Node): boolean {
-  node = unwrap(node)
-  switch (node.type) {
-    case 'Identifier':
-    case 'Literal':
-    case 'ThisExpression':
-      return true
-    case 'ChainExpression':
-      return isSimple(node.expression)
-    case 'MemberExpression':
-      return isSimple(node.object) && (!node.computed || isSimple(node.property))
-    default:
-      return false
+  while (true) {
+    switch (node.type) {
+      case 'Identifier':
+      case 'Literal':
+      case 'ThisExpression':
+        return true
+      case 'MemberExpression':
+        if (node.computed && !isSimple(node.property))
+          return false
+        node = node.object
+        continue
+      case 'ChainExpression':
+        node = node.expression
+        continue
+      case 'TSAsExpression':
+      case 'TSNonNullExpression':
+      case 'TSSatisfiesExpression':
+      case 'TSTypeAssertion':
+        node = node.expression
+        continue
+      default:
+        return false
+    }
   }
 }
 
 function isComplexChild(node: TSESTree.Node): boolean {
-  node = unwrap(node)
-  switch (node.type) {
-    case 'CallExpression':
-    case 'NewExpression':
-    case 'ConditionalExpression':
-    case 'ArrowFunctionExpression':
-    case 'FunctionExpression':
-      return true
-    case 'ChainExpression':
-      return node.expression.type === 'CallExpression'
-    case 'ArrayExpression':
-      return node.elements.length > 0
-    case 'ObjectExpression':
-      return node.properties.length > 0
-    case 'SpreadElement':
-      return !isSimple(node.argument)
-    case 'Property':
-      return isComplexChild(node.value)
-    default:
-      return false
+  while (true) {
+    switch (node.type) {
+      case 'Property':
+        node = node.value
+        continue
+      case 'Identifier':
+      case 'Literal':
+      case 'ThisExpression':
+      case 'MemberExpression':
+        return false
+      case 'CallExpression':
+      case 'NewExpression':
+      case 'ConditionalExpression':
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+        return true
+      case 'ArrayExpression':
+        return node.elements.length > 0
+      case 'ObjectExpression':
+        return node.properties.length > 0
+      case 'SpreadElement':
+        return !isSimple(node.argument)
+      case 'ChainExpression':
+        return node.expression.type === 'CallExpression'
+      case 'TSAsExpression':
+      case 'TSNonNullExpression':
+      case 'TSSatisfiesExpression':
+      case 'TSTypeAssertion':
+        node = node.expression
+        continue
+      default:
+        return false
+    }
   }
+}
+
+function isComma(token: TSESTree.Token): boolean {
+  return token.type === 'Punctuator' && token.value === ','
+}
+
+function isQuestion(token: TSESTree.Token): boolean {
+  return token.type === 'Punctuator' && token.value === '?'
+}
+
+function isColon(token: TSESTree.Token): boolean {
+  return token.type === 'Punctuator' && token.value === ':'
+}
+
+/**
+ * Collect gap ranges `[prevEnd, targetStart]` directly from `text` without touching
+ * ESLint's TokenStore. Bails (`null`) if any gap contains a comment (`/` or `<`) or
+ * unexpected punctuation so comments inside child nodes do not disable the fast path.
+ * Returns:
+ * - `null` if caller should fall back to TokenStore
+ * - `undefined` if there are 0 gaps (already clean multiline)
+ * - `number[]` of alternating `[start, end, ...]` pairs for each missing newline gap
+ */
+function collectFastListGaps(
+  text: string,
+  node: TSESTree.ArrayExpression | TSESTree.ObjectExpression,
+  nodes: readonly TSESTree.Node[],
+): number[] | undefined | null {
+  const len = nodes.length
+  let gaps: number[] | undefined
+
+  // 1. Opening bracket -> first token
+  const openEnd = node.range[0] + 1
+  const firstStart = nodes[0].range[0]
+  let p = openEnd
+  let sawNewline = false
+  while (p < firstStart) {
+    const ch = text.charCodeAt(p)
+    if (ch === 32 || ch === 9) {
+      p++
+    }
+    else if (ch === 10 || ch === 13) {
+      sawNewline = true
+      p++
+    }
+    else if (ch === 47 /* / */ || ch === 60 /* < */) {
+      return null
+    }
+    else {
+      // e.g. `(` before first item
+      break
+    }
+  }
+  if (!sawNewline) {
+    gaps = [openEnd, p]
+  }
+
+  // 2. Between items: find `,` after nodes[i-1], then scan whitespace to next token
+  for (let i = 1; i < len; i++) {
+    p = nodes[i - 1].range[1]
+    const limit = nodes[i].range[0]
+    let commaEnd = -1
+    while (p < limit) {
+      const ch = text.charCodeAt(p)
+      if (ch === 44 /* , */) {
+        commaEnd = p + 1
+        p = commaEnd
+        break
+      }
+      if (ch === 32 || ch === 9 || ch === 10 || ch === 13 || ch === 41 /* ) */) {
+        p++
+        continue
+      }
+      return null
+    }
+    if (commaEnd === -1)
+      return null
+
+    sawNewline = false
+    while (p < limit) {
+      const ch = text.charCodeAt(p)
+      if (ch === 32 || ch === 9) {
+        p++
+      }
+      else if (ch === 10 || ch === 13) {
+        sawNewline = true
+        p++
+      }
+      else if (ch === 47 /* / */ || ch === 60 /* < */) {
+        return null
+      }
+      else {
+        break
+      }
+    }
+    if (!sawNewline) {
+      if (!gaps)
+        gaps = []
+      gaps.push(commaEnd, p)
+    }
+  }
+
+  // 3. Closing bracket: scan backwards from node.range[1] - 2
+  const closePos = node.range[1] - 1
+  const lastEnd = nodes[len - 1].range[1]
+  p = closePos - 1
+  sawNewline = false
+  while (p >= lastEnd) {
+    const ch = text.charCodeAt(p)
+    if (ch === 32 || ch === 9) {
+      p--
+    }
+    else if (ch === 10 || ch === 13) {
+      sawNewline = true
+      break
+    }
+    else if (ch === 44 /* , */ || ch === 41 /* ) */) {
+      break
+    }
+    else {
+      return null
+    }
+  }
+  if (!sawNewline) {
+    if (!gaps)
+      gaps = []
+    gaps.push(p + 1, closePos)
+  }
+
+  return gaps
+}
+
+/**
+ * Scan between `from` and `to` for punctuator `chCode` (`?` or `:`).
+ * Returns:
+ * - `-1` if preceded by a newline with no comments/parens before `chCode` (already broken)
+ * - `-2` if comments or unexpected characters (e.g. parens) require TokenStore fallback
+ * - `>= 0` index of `chCode` when on the SAME line as `from` (and `from` is immediately `prev.range[1]`)
+ */
+function scanFastTernaryPunctuator(text: string, from: number, to: number, chCode: number): number {
+  let p = from
+  let sawNewline = false
+  while (p < to) {
+    const ch = text.charCodeAt(p)
+    if (ch === 32 || ch === 9) {
+      p++
+    }
+    else if (ch === 10 || ch === 13) {
+      sawNewline = true
+      p++
+    }
+    else if (ch === chCode) {
+      return sawNewline
+        ? -1
+        : p
+    }
+    else {
+      return -2
+    }
+  }
+  return -2
 }
 
 export default createEslintRule<Options, MessageIds>({
@@ -124,21 +297,26 @@ export default createEslintRule<Options, MessageIds>({
     },
   ],
   create: (context, [options = {}] = [{}]) => {
-    const { sourceCode } = context
+    const sourceCode = context.sourceCode
+    const text = sourceCode.text
     const minObjectProperties = options.minObjectProperties ?? 4
     const objectLineLength = options.objectLineLength ?? 40
     const minArrayItems = options.minArrayItems ?? 4
     const arrayLineLength = options.arrayLineLength ?? 40
 
     function isLong(node: TSESTree.Node, limit: number): boolean {
-      // Only measure the node itself, not the code around it on the same line
-      for (let line = node.loc.start.line; line <= node.loc.end.line; line++) {
-        const start = line === node.loc.start.line
+      const startLine = node.loc.start.line
+      const endLine = node.loc.end.line
+      if (startLine === endLine)
+        return node.loc.end.column - node.loc.start.column > limit
+      const lines = sourceCode.lines
+      for (let line = startLine; line <= endLine; line++) {
+        const start = line === startLine
           ? node.loc.start.column
           : 0
-        const end = line === node.loc.end.line
+        const end = line === endLine
           ? node.loc.end.column
-          : sourceCode.lines[line - 1].length
+          : lines[line - 1].length
         if (end - start > limit)
           return true
       }
@@ -147,72 +325,132 @@ export default createEslintRule<Options, MessageIds>({
 
     function checkList(
       node: TSESTree.ArrayExpression | TSESTree.ObjectExpression,
-      items: (TSESTree.Node | null)[],
+      items: readonly (TSESTree.Node | null)[],
+      isObject: boolean,
     ): void {
-      // Holes are rare enough, and breaking them would change nothing readable
-      if (items.length === 0 || items.includes(null))
+      const len = items.length
+      if (len === 0)
         return
-      const nodes = items as TSESTree.Node[]
+
+      // Holes are rare enough, and breaking them would change nothing readable
+      if (!isObject) {
+        for (let i = 0; i < len; i++) {
+          if (items[i] === null)
+            return
+        }
+      }
+      const nodes = items as readonly TSESTree.Node[]
+
+      // For multiline lists, try fast-checking gaps first:
+      // if already clean (0 gaps), skip complexity/length checks entirely.
+      let fastGaps: number[] | undefined | null = null
+      if (node.loc.start.line !== node.loc.end.line) {
+        fastGaps = collectFastListGaps(text, node, nodes)
+        if (fastGaps === undefined)
+          return
+      }
 
       let messageId: MessageIds | undefined
-      if (node.type === 'ObjectExpression' && nodes.length >= minObjectProperties && isLong(node, objectLineLength))
+      if (isObject && len >= minObjectProperties && isLong(node, objectLineLength)) {
         messageId = 'shouldBreakKeys'
-      else if (node.type === 'ArrayExpression' && nodes.length >= minArrayItems && isLong(node, arrayLineLength))
+      }
+      else if (!isObject && len >= minArrayItems && isLong(node, arrayLineLength)) {
         messageId = 'shouldBreakItems'
-      else if (nodes.filter(i => i.type === 'SpreadElement').length > 1)
-        messageId = 'shouldBreakSpreads'
-      else if (nodes.some(isComplexChild))
-        messageId = 'shouldBreakChild'
+      }
+      else {
+        let spreadCount = 0
+        let hasComplex = false
+        for (let i = 0; i < len; i++) {
+          const item = nodes[i]
+          if (item.type === 'SpreadElement') {
+            spreadCount++
+            if (spreadCount > 1) {
+              messageId = 'shouldBreakSpreads'
+              break
+            }
+          }
+          if (!hasComplex && isComplexChild(item))
+            hasComplex = true
+        }
+        if (!messageId && hasComplex)
+          messageId = 'shouldBreakChild'
+      }
       if (!messageId)
         return
 
-      // The first token after the opening bracket, after each comma, and the closing bracket
-      const targets: TSESTree.Token[] = [
-        sourceCode.getFirstToken(node)!,
-      ]
-      targets[0] = sourceCode.getTokenAfter(targets[0])!
-      for (const item of nodes.slice(0, -1))
-        targets.push(sourceCode.getTokenAfter(sourceCode.getTokenAfter(item, { filter: isComma })!)!)
-      targets.push(sourceCode.getLastToken(node)!)
+      if (fastGaps === null && node.loc.start.line === node.loc.end.line) {
+        fastGaps = collectFastListGaps(text, node, nodes)
+      }
 
-      const gaps = targets
-        .map(target => ({
-          target,
-          prev: sourceCode.getTokenBefore(target, { includeComments: true })!,
-        }))
-        .filter(({ target, prev }) => prev.loc.end.line === target.loc.start.line)
-      if (!gaps.length)
+      if (fastGaps !== null) {
+        if (fastGaps === undefined)
+          return
+        const ranges = fastGaps
+        context.report({
+          node,
+          messageId,
+          data: isObject
+            ? { count: minObjectProperties, length: objectLineLength }
+            : { count: minArrayItems, length: arrayLineLength },
+          * fix(fixer) {
+            for (let i = 0; i < ranges.length; i += 2)
+              yield fixer.replaceTextRange([ranges[i], ranges[i + 1]], '\n')
+          },
+        })
+        return
+      }
+
+      // Fallback using TokenStore (nodes with comments in gaps or unusual syntax)
+      let gaps: number[] | undefined
+
+      const firstTarget = sourceCode.getTokenAfter(sourceCode.getFirstToken(node)!)!
+      const firstPrev = sourceCode.getTokenBefore(firstTarget, { includeComments: true })!
+      if (firstPrev.loc.end.line === firstTarget.loc.start.line)
+        gaps = [firstPrev.range[1], firstTarget.range[0]]
+
+      for (let i = 0; i < len - 1; i++) {
+        const comma = sourceCode.getTokenAfter(nodes[i], { filter: isComma })!
+        const target = sourceCode.getTokenAfter(comma)!
+        const prev = sourceCode.getTokenBefore(target, { includeComments: true })!
+        if (prev.loc.end.line === target.loc.start.line) {
+          if (!gaps)
+            gaps = []
+          gaps.push(prev.range[1], target.range[0])
+        }
+      }
+
+      const lastTarget = sourceCode.getLastToken(node)!
+      const lastPrev = sourceCode.getTokenBefore(lastTarget, { includeComments: true })!
+      if (lastPrev.loc.end.line === lastTarget.loc.start.line) {
+        if (!gaps)
+          gaps = []
+        gaps.push(lastPrev.range[1], lastTarget.range[0])
+      }
+
+      if (!gaps)
         return
 
+      const finalGaps = gaps
       context.report({
         node,
         messageId,
-        data: node.type === 'ObjectExpression'
+        data: isObject
           ? { count: minObjectProperties, length: objectLineLength }
           : { count: minArrayItems, length: arrayLineLength },
         * fix(fixer) {
-          for (const { target, prev } of gaps)
-            yield fixer.replaceTextRange([prev.range[1], target.range[0]], '\n')
+          for (let i = 0; i < finalGaps.length; i += 2)
+            yield fixer.replaceTextRange([finalGaps[i], finalGaps[i + 1]], '\n')
         },
       })
     }
 
-    function checkTernary(node: TSESTree.ConditionalExpression): void {
-      if ([node.test, node.consequent, node.alternate].every(isSimple))
-        return
-
-      const tokens = [
-        sourceCode.getTokenAfter(node.test, {
-          filter: t => t.type === 'Punctuator' && t.value === '?',
-        })!,
-        sourceCode.getTokenAfter(node.consequent, {
-          filter: t => t.type === 'Punctuator' && t.value === ':',
-        })!,
-      ]
-      for (const token of tokens) {
-        const prev = sourceCode.getTokenBefore(token, { includeComments: true })!
-        if (prev.loc.end.line !== token.loc.start.line)
-          continue
+    function reportTernaryToken(
+      anchor: TSESTree.Node,
+      filter: (token: TSESTree.Token) => boolean,
+    ): void {
+      const token = sourceCode.getTokenAfter(anchor, { filter })!
+      const prev = sourceCode.getTokenBefore(token, { includeComments: true })!
+      if (prev.loc.end.line === token.loc.start.line) {
         context.report({
           loc: token.loc,
           messageId: 'shouldBreakTernary',
@@ -222,14 +460,53 @@ export default createEslintRule<Options, MessageIds>({
       }
     }
 
+    function checkTernary(node: TSESTree.ConditionalExpression): void {
+      if (isSimple(node.test) && isSimple(node.consequent) && isSimple(node.alternate))
+        return
+
+      const qPos = scanFastTernaryPunctuator(text, node.test.range[1], node.consequent.range[0], 63 /* ? */)
+      if (qPos >= 0) {
+        const endLoc = node.test.loc.end
+        const col = endLoc.column + (qPos - node.test.range[1])
+        const prevEnd = node.test.range[1]
+        context.report({
+          loc: {
+            start: { line: endLoc.line, column: col },
+            end: { line: endLoc.line, column: col + 1 },
+          },
+          messageId: 'shouldBreakTernary',
+          data: { token: '?' },
+          fix: fixer => fixer.replaceTextRange([prevEnd, qPos], '\n'),
+        })
+      }
+      else if (qPos === -2) {
+        reportTernaryToken(node.test, isQuestion)
+      }
+
+      const cPos = scanFastTernaryPunctuator(text, node.consequent.range[1], node.alternate.range[0], 58 /* : */)
+      if (cPos >= 0) {
+        const endLoc = node.consequent.loc.end
+        const col = endLoc.column + (cPos - node.consequent.range[1])
+        const prevEnd = node.consequent.range[1]
+        context.report({
+          loc: {
+            start: { line: endLoc.line, column: col },
+            end: { line: endLoc.line, column: col + 1 },
+          },
+          messageId: 'shouldBreakTernary',
+          data: { token: ':' },
+          fix: fixer => fixer.replaceTextRange([prevEnd, cPos], '\n'),
+        })
+      }
+      else if (cPos === -2) {
+        reportTernaryToken(node.consequent, isColon)
+      }
+    }
+
     return {
-      ArrayExpression: node => checkList(node, node.elements),
-      ObjectExpression: node => checkList(node, node.properties),
+      ArrayExpression: node => checkList(node, node.elements, false),
+      ObjectExpression: node => checkList(node, node.properties, true),
       ConditionalExpression: checkTernary,
     }
   },
 })
-
-function isComma(token: TSESTree.Token): boolean {
-  return token.type === 'Punctuator' && token.value === ','
-}

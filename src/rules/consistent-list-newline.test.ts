@@ -229,6 +229,26 @@ const valids: ValidTestCase[] = [
       parser: jsoncParser,
     },
   },
+  // Single-line test with newline before consequent
+  $`
+    if (a)
+      foo()
+  `,
+  // Sparse array multiline
+  $`
+    const a = [
+      1,
+      ,
+      2,
+    ]
+  `,
+  // Parenthesized call callee
+  $`
+    (foo)(
+      a,
+      b,
+    )
+  `,
 ]
 
 // Check snapshot for fixed code
