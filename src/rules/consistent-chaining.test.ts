@@ -49,6 +49,21 @@ const valids: ValidTestCase[] = [
       .split('')
       .map(Number)
   `,
+  $`
+    foo
+      ?.bar()
+      ?.baz()
+  `,
+  $`
+    (foo)
+      .bar()
+      .baz()
+  `,
+  $`
+    foo /* comment */
+      .bar()
+      .baz()
+  `,
 ]
 
 // Check snapshot for fixed code
@@ -244,6 +259,30 @@ const invalid: InvalidTestCase[] = [
           .toString()
           .split('')
         .map(Number)"
+      `),
+  },
+  {
+    code: $`
+      foo
+        ?.bar()?.baz()
+    `,
+    output: o => expect(o)
+      .toMatchInlineSnapshot(`
+        "foo
+          ?.bar()
+        ?.baz()"
+      `),
+  },
+  {
+    code: $`
+      foo /* comment */
+        .bar().baz()
+    `,
+    output: o => expect(o)
+      .toMatchInlineSnapshot(`
+        "foo /* comment */
+          .bar()
+        .baz()"
       `),
   },
 ]
