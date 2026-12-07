@@ -23,9 +23,9 @@ export default createEslintRule<Options, MessageIds>({
       AwaitExpression: (node) => {
         let parent: TSESTree.Node | undefined = node.parent
         while (parent) {
-          if (parent.type === 'FunctionDeclaration' || parent.type === 'FunctionExpression' || parent.type === 'ArrowFunctionExpression') {
+          const type = parent.type
+          if (type === 'FunctionDeclaration' || type === 'FunctionExpression' || type === 'ArrowFunctionExpression')
             return
-          }
           parent = parent.parent
         }
         context.report({

@@ -21,20 +21,19 @@ export default createEslintRule<Options, MessageIds>({
   create: (context) => {
     return {
       IfStatement(node) {
-        if (!node.consequent)
+        const cons = node.consequent
+        if (!cons || cons.type === 'BlockStatement')
           return
-        if (node.consequent.type === 'BlockStatement')
-          return
-        if (node.test.loc.end.line === node.consequent.loc.start.line) {
+        if (node.test.loc.end.line === cons.loc.start.line) {
           context.report({
             node,
             loc: {
               start: node.test.loc.end,
-              end: node.consequent.loc.start,
+              end: cons.loc.start,
             },
             messageId: 'missingIfNewline',
             fix(fixer) {
-              return fixer.replaceTextRange([node.consequent.range[0], node.consequent.range[0]], '\n')
+              return fixer.replaceTextRange([cons.range[0], cons.range[0]], '\n')
             },
           })
         }

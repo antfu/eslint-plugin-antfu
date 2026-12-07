@@ -19,7 +19,7 @@ export default createEslintRule<Options, MessageIds>({
   defaultOptions: [],
   create: (context) => {
     return {
-      'ImportDeclaration': (node) => {
+      ImportDeclaration(node) {
         if (node.source.value.includes('/node_modules/')) {
           context.report({
             node,
@@ -27,9 +27,12 @@ export default createEslintRule<Options, MessageIds>({
           })
         }
       },
-      'CallExpression[callee.name="require"]': (node: any) => {
-        const value = node.arguments[0]?.value
-        if (typeof value === 'string' && value.includes('/node_modules/')) {
+      CallExpression(node) {
+        const callee = node.callee
+        if (callee.type !== 'Identifier' || callee.name !== 'require')
+          return
+        const arg = node.arguments[0]
+        if (arg?.type === 'Literal' && typeof arg.value === 'string' && arg.value.includes('/node_modules/')) {
           context.report({
             node,
             messageId: 'noImportNodeModulesByPath',

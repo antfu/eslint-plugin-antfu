@@ -19,40 +19,27 @@ export default createEslintRule<Options, MessageIds>({
   },
   defaultOptions: [],
   create: (context) => {
+    const text = context.sourceCode.text
+
     return {
       VariableDeclaration(node) {
-        if (node.parent.type !== 'Program' && node.parent.type !== 'ExportNamedDeclaration')
+        const parentType = node.parent.type
+        if (parentType !== 'Program' && parentType !== 'ExportNamedDeclaration')
           return
 
-        if (node.declarations.length !== 1)
-          return
-        if (node.kind !== 'const')
-          return
-        if (node.declare)
+        if (node.kind !== 'const' || node.declarations.length !== 1 || node.declare)
           return
 
         const declaration = node.declarations[0]
-
-        if (
-          declaration.init?.type !== 'ArrowFunctionExpression'
-          && declaration.init?.type !== 'FunctionExpression'
-        ) {
+        const init = declaration.init
+        if (!init || (init.type !== 'ArrowFunctionExpression' && init.type !== 'FunctionExpression'))
           return
-        }
-        if (declaration.id?.type !== 'Identifier')
-          return
-        if (declaration.id.typeAnnotation)
-          return
-        if (
-          declaration.init.body.type !== 'BlockStatement'
-          && declaration.id?.loc.start.line === declaration.init?.body.loc.end.line
-        ) {
-          return
-        }
-
-        const fnExpression = declaration.init
-        const body = declaration.init.body
         const id = declaration.id
+        if (id?.type !== 'Identifier' || id.typeAnnotation)
+          return
+        const body = init.body
+        if (body.type !== 'BlockStatement' && id.loc.start.line === body.loc.end.line)
+          return
 
         context.report({
           node,
@@ -62,27 +49,22 @@ export default createEslintRule<Options, MessageIds>({
           },
           messageId: 'topLevelFunctionDeclaration',
           fix(fixer) {
-            const code = context.sourceCode.text
-            const textName = code.slice(id.range[0], id.range[1])
-            const textArgs = fnExpression.params.length
-              ? code.slice(fnExpression.params[0].range[0], fnExpression.params[fnExpression.params.length - 1].range[1])
+            const textName = text.slice(id.range[0], id.range[1])
+            const textArgs = init.params.length
+              ? text.slice(init.params[0].range[0], init.params[init.params.length - 1].range[1])
               : ''
             const textBody = body.type === 'BlockStatement'
-              ? code.slice(body.range[0], body.range[1])
-              : `{\n  return ${code.slice(body.range[0], body.range[1])}\n}`
-            const textGeneric = fnExpression.typeParameters
-              ? code.slice(fnExpression.typeParameters.range[0], fnExpression.typeParameters.range[1])
+              ? text.slice(body.range[0], body.range[1])
+              : `{\n  return ${text.slice(body.range[0], body.range[1])}\n}`
+            const textGeneric = init.typeParameters
+              ? text.slice(init.typeParameters.range[0], init.typeParameters.range[1])
               : ''
-            const textTypeReturn = fnExpression.returnType
-              ? code.slice(fnExpression.returnType.range[0], fnExpression.returnType.range[1])
+            const textTypeReturn = init.returnType
+              ? text.slice(init.returnType.range[0], init.returnType.range[1])
               : ''
-            const textAsync = fnExpression.async ? 'async ' : ''
+            const textAsync = init.async ? 'async ' : ''
 
             const final = `${textAsync}function ${textName} ${textGeneric}(${textArgs})${textTypeReturn} ${textBody}`
-            // console.log({
-            //   input: code.slice(node.range[0], node.range[1]),
-            //   output: final,
-            // })
             return fixer.replaceTextRange([node.range[0], node.range[1]], final)
           },
         })

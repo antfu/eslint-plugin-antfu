@@ -19,13 +19,40 @@ export default createEslintRule<Options, MessageIds>({
   },
   defaultOptions: [],
   create: (context) => {
+    const sourceCode = context.sourceCode
+
     return {
       ImportDeclaration(node) {
-        if (node.specifiers.length <= 1)
+        const specifiers = node.specifiers
+        const len = specifiers.length
+        if (len <= 1)
           return
 
+        if (len === 2) {
+          if (specifiers[0].local.name === specifiers[1].local.name) {
+            const n = specifiers[1]
+            context.report({
+              node,
+              loc: {
+                start: n.loc.end,
+                end: n.loc.start,
+              },
+              messageId: 'importDedupe',
+              fix(fixer) {
+                const s = n.range[0]
+                let e = n.range[1]
+                if (sourceCode.text.charCodeAt(e) === 44 /* , */)
+                  e += 1
+                return fixer.removeRange([s, e])
+              },
+            })
+          }
+          return
+        }
+
         const names = new Set<string>()
-        node.specifiers.forEach((n) => {
+        for (let i = 0; i < len; i++) {
+          const n = specifiers[i]
           const id = n.local.name
           if (names.has(id)) {
             context.report({
@@ -38,16 +65,16 @@ export default createEslintRule<Options, MessageIds>({
               fix(fixer) {
                 const s = n.range[0]
                 let e = n.range[1]
-                if (context.sourceCode.text[e] === ',')
+                if (sourceCode.text.charCodeAt(e) === 44 /* , */)
                   e += 1
                 return fixer.removeRange([s, e])
               },
             })
           }
-          names.add(id)
-        })
-
-        // console.log(node)
+          else {
+            names.add(id)
+          }
+        }
       },
     }
   },

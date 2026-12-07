@@ -4,6 +4,14 @@ export const RULE_NAME = 'no-ts-export-equal'
 export type MessageIds = 'noTsExportEqual'
 export type Options = []
 
+function isTsFilename(filename: string): boolean {
+  const dot = filename.lastIndexOf('.')
+  if (dot === -1)
+    return false
+  const ext = filename.slice(dot + 1)
+  return ext === 'ts' || ext === 'tsx' || ext === 'mts' || ext === 'cts'
+}
+
 export default createEslintRule<Options, MessageIds>({
   name: RULE_NAME,
   meta: {
@@ -18,10 +26,7 @@ export default createEslintRule<Options, MessageIds>({
   },
   defaultOptions: [],
   create: (context) => {
-    const extension = context.filename.split('.').pop()
-    if (!extension)
-      return {}
-    if (!['ts', 'tsx', 'mts', 'cts'].includes(extension))
+    if (!isTsFilename(context.filename))
       return {}
 
     return {
