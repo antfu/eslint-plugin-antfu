@@ -49,6 +49,10 @@ export default createEslintRule<Options, MessageIds>({
           },
           messageId: 'topLevelFunctionDeclaration',
           fix(fixer) {
+            // The function can call itself by its own name
+            if (init.type === 'FunctionExpression' && init.id && init.id.name !== id.name)
+              return null
+
             const textName = text.slice(id.range[0], id.range[1])
             const textArgs = init.params.length
               ? text.slice(init.params[0].range[0], init.params[init.params.length - 1].range[1])
@@ -63,8 +67,9 @@ export default createEslintRule<Options, MessageIds>({
               ? text.slice(init.returnType.range[0], init.returnType.range[1])
               : ''
             const textAsync = init.async ? 'async ' : ''
+            const textGenerator = init.generator ? '*' : ''
 
-            const final = `${textAsync}function ${textName} ${textGeneric}(${textArgs})${textTypeReturn} ${textBody}`
+            const final = `${textAsync}function${textGenerator} ${textName} ${textGeneric}(${textArgs})${textTypeReturn} ${textBody}`
             return fixer.replaceTextRange([node.range[0], node.range[1]], final)
           },
         })

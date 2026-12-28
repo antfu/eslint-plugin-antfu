@@ -23,7 +23,7 @@ const valids = [
   'const foo = () => ({})',
 ]
 
-const invalids = [
+const invalids: [code: string, output: string | null][] = [
   [
     'const foo = (x, y) => \nx + y',
     'function foo (x, y) {\n  return x + y\n}',
@@ -71,6 +71,23 @@ const invalids = [
   [
     'export const foo = async function () { \nreturn {}\n }',
     'export async function foo () { \nreturn {}\n }',
+  ],
+  [
+    'const foo = function* () { yield 1 }',
+    'function* foo () { yield 1 }',
+  ],
+  [
+    'export const foo = async function* <T>(a: T) { yield a }',
+    'export async function* foo <T>(a: T) { yield a }',
+  ],
+  [
+    'const foo = function foo(n) { return foo(n - 1) }',
+    'function foo (n) { return foo(n - 1) }',
+  ],
+  // no fix, `bar` would no longer be defined
+  [
+    'const foo = function bar(n) { return bar(n - 1) }',
+    null,
   ],
 ]
 
